@@ -38,7 +38,9 @@ jobs:
           pip install -r requirements.txt
 
       - name: 执行测试并统计覆盖率
-        run: pytest tests/ -v --cov=. --cov-report=term-missing --cov-report=xml
+        # 用 python -m pytest 而非裸 pytest：前者会把当前目录加入 sys.path，
+        # 确保 tests/conftest.py 里的 from app import 能找到模块
+        run: python -m pytest tests/ -v --cov=. --cov-report=term-missing --cov-report=xml
 
       - name: 覆盖率门禁（低于 80% 中断）
         run: |
