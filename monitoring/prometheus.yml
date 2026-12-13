@@ -1,0 +1,23 @@
+# Prometheus 抓取配置
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    service: personal-blog
+
+rule_files:
+  - /etc/prometheus/alert-rules.yml
+
+scrape_configs:
+  # 直接抓 gunicorn 容器的 /metrics，不经 nginx（nginx 对该路径做了内网限制）
+  - job_name: flask-blog
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["web:5000"]
+        labels:
+          instance: blog-web
+
+  # Prometheus 自身指标，用于观察抓取是否正常
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

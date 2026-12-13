@@ -1,0 +1,228 @@
+# ============================================================
+# 个人博客 CI/CD 流水线
+# 学生：汪子骏　学号：2024210594
+#
+# 阶段：单元测试 → 代码检查 → 构建镜像 → 部署（仅 main）→ 通知
+# ============================================================
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+
+env:
+  IMAGE_NAME: personal-blog
+  MIN_COVERAGE: "80"
+
+jobs:
+  # ----------------------------------------------------------
+  # CI-1 单元测试与覆盖率
+  # ----------------------------------------------------------
+  test:
+    name: 单元测试
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 执行测试并统计覆盖率
+        run: pytest tests/ -v --cov=. --cov-report=term-missing --cov-report=xml
+
+      - name: 覆盖率门禁（低于 80% 中断）
+        run: |
+          COV=$(python -c "
+          import xml.etree.ElementTree as ET
+          t = ET.parse('coverage.xml').getroot()
+          print(round(float(t.get('line-rate')) * 100, 1))
+          ")
+          echo "覆盖率：${COV}%（门禁 ${MIN_COVERAGE}%）"
+          if python -c "import sys; sys.exit(0 if ${COV} < ${MIN_COVERAGE} else 1)"; then
+            echo "::error::覆盖率未达 ${MIN_COVERAGE}%"
+            exit 1
+          fi
+
+      - name: 上传覆盖率报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: coverage.xml
+
+  # ----------------------------------------------------------
+  # CI-2 代码风格检查
+  # ----------------------------------------------------------
+  lint:
+    name: 代码检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: flake8
+        run: |
+          pip install flake8
+          # 行长 100、忽略 E203（切片空格）与 W503（运算符换行）
+          flake8 app.py config.py tests/ --max-line-length=100 --extend-ignore=E203,W503
+
+  # ----------------------------------------------------------
+  # CI-3 构建镜像
+  # ----------------------------------------------------------
+  build:
+    name: 构建镜像
+    needs: [test, lint]
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 计算镜像标签
+        id: meta
+        run: echo "tag=$(echo ${GITHUB_SHA} | cut -c1-8)" >> $GITHUB_OUTPUT
+
+      - name: 构建镜像
+        run: docker build -t ${IMAGE_NAME}:${{ steps.meta.outputs.tag }} .
+
+      - name: 镜像自检（启动后健康检查通过才算构建成功）
+        run: |
+          docker run -d --name ci-check -p 5000:5000 \
+            -e SECRET_KEY=ci-test-key ${IMAGE_NAME}:${{ steps.meta.outputs.tag }}
+          for i in $(seq 1 12); do
+            if curl -sf http://localhost:5000/health | grep -q '"status":"ok"'; then
+              echo "镜像自检通过"; docker rm -f ci-check; exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::镜像健康检查失败"
+          docker logs ci-check
+          docker rm -f ci-check
+          exit 1
+
+      - name: 导出镜像制品
+        run: docker save ${IMAGE_NAME}:${{ steps.meta.outputs.tag }} -o blog-image.tar
+
+      - name: 上传镜像制品
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-image
+          path: blog-image.tar
+          retention-days: 7
+
+  # ----------------------------------------------------------
+  # CD 部署（仅 main 分支）
+  # ----------------------------------------------------------
+  deploy:
+    name: 部署到生产
+    needs: build
+    # 未配置生产服务器时自动跳过：在仓库 Settings → Variables 里设置
+    # ENABLE_DEPLOY=true 才会真正执行部署。这样 CI 部分始终能跑绿。
+    if: |
+      github.ref == 'refs/heads/main' && github.event_name == 'push'
+      && vars.ENABLE_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 下载镜像制品
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-image
+
+      - name: 记录当前运行版本（供回滚）
+        id: prev
+        run: |
+          PREV=$(ssh -o StrictHostKeyChecking=no ${{ secrets.DEPLOY_HOST }} \
+                 'docker inspect -f "{{.Config.Image}}" blog-web 2>/dev/null || echo none')
+          echo "image=${PREV}" >> $GITHUB_OUTPUT
+          echo "上线前版本：${PREV}"
+
+      - name: 部署前备份数据库
+        run: |
+          ssh ${{ secrets.DEPLOY_HOST }} \
+            'mkdir -p /opt/blog/backup && \
+             docker exec blog-web python -c "
+          import sqlite3, shutil, datetime
+          src = \"/app/data/blog.db\"
+          dst = \"/app/data/blog.db.bak.\" + datetime.datetime.now().strftime(\"%Y%m%d%H%M%S\")
+          shutil.copy2(src, dst)
+          print(\"备份完成：\", dst)
+          "'
+
+      - name: 部署新版本
+        run: |
+          scp blog-image.tar ${{ secrets.DEPLOY_HOST }}:/opt/blog/
+          ssh ${{ secrets.DEPLOY_HOST }} \
+            "cd /opt/blog && docker load < blog-image.tar && \
+             docker tag ${IMAGE_NAME}:${{ needs.build.outputs.tag }} ${IMAGE_NAME}:latest && \
+             docker compose up -d --no-deps web"
+
+      - name: 健康检查（失败则回滚）
+        id: health
+        run: |
+          for i in $(seq 1 12); do
+            if curl -sf "http://${{ secrets.DEPLOY_HOST }}:8080/health" | grep -q '"status":"ok"'; then
+              echo "健康检查通过"; exit 0
+            fi
+            echo "第 $i 次检查未通过，等待 5 秒"; sleep 5
+          done
+          echo "::error::部署后健康检查失败"; exit 1
+
+      - name: 自动回滚
+        if: failure() && steps.health.outcome == 'failure'
+        run: |
+          echo "::warning::回滚到 ${{ steps.prev.outputs.image }}"
+          if [ "${{ steps.prev.outputs.image }}" = "none" ]; then
+            echo "无历史版本可回滚，需人工介入"; exit 1
+          fi
+          ssh ${{ secrets.DEPLOY_HOST }} \
+            "docker tag ${{ steps.prev.outputs.image }} ${IMAGE_NAME}:latest && \
+             cd /opt/blog && docker compose up -d --no-deps web"
+          curl -sf "http://${{ secrets.DEPLOY_HOST }}:8080/health" && echo "回滚后服务已恢复"
+
+      - name: 部署后 5 分钟观察
+        if: success()
+        run: |
+          sleep 60
+          ERR=$(curl -s "http://${{ secrets.PROM_HOST }}:9090/api/v1/query?query=sum(rate(flask_http_request_total{status=~\"5..\"}[5m]))" \
+                | python -c "import json,sys; d=json.load(sys.stdin)['data']['result']; print(d[0]['value'][1] if d else 0)")
+          echo "5xx 速率：${ERR}"
+          if python -c "import sys; sys.exit(0 if float('${ERR}') > 0.05 else 1)"; then
+            echo "::error::部署后错误率异常，触发回滚"
+            exit 1
+          fi
+
+  # ----------------------------------------------------------
+  # 通知
+  # ----------------------------------------------------------
+  notify:
+    name: 结果通知
+    needs: [test, lint, build, deploy]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: 汇总结果
+        run: |
+          echo "测试：${{ needs.test.result }}"
+          echo "检查：${{ needs.lint.result }}"
+          echo "构建：${{ needs.build.result }}"
+          echo "部署：${{ needs.deploy.result }}"
+          if [ "${{ needs.test.result }}" != "success" ] || \
+             [ "${{ needs.lint.result }}" != "success" ] || \
+             [ "${{ needs.build.result }}" != "success" ]; then
+            echo "::error::流水线失败，请检查上方各 job 日志"
+            exit 1
+          fi

@@ -1,0 +1,35 @@
+# 告警规则：对应 docs/AlertRules.md 中定义的三条
+groups:
+  - name: blog-alerts
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(flask_http_request_total{status=~"5.."}[5m]))
+          / sum(rate(flask_http_request_total[5m])) > 0.01
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "5xx 错误率超过 1%"
+          description: "最近 5 分钟 5xx 占比 {{ $value | humanizePercentage }}，持续 2 分钟。"
+
+      - alert: SlowResponses
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(flask_http_request_duration_seconds_bucket[5m])) by (le)
+          ) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "P95 响应时间超过 2 秒"
+          description: "当前 P95 为 {{ $value | humanizeDuration }}。"
+
+      - alert: InstanceDown
+        expr: up{job="flask-blog"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "博客服务不可达"
+          description: "Prometheus 已连续 1 分钟抓取失败，检查 web 容器状态。"

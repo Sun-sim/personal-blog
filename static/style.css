@@ -1,0 +1,51 @@
+:root {
+  --ink: #1f2933;
+  --muted: #7b8794;
+  --line: #d9e2ec;
+  --accent: #2f5a7a;
+  --bg: #fbfcfd;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  line-height: 1.7;
+}
+.site-header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 32px; border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+.brand { font-size: 19px; font-weight: 700; color: var(--accent); text-decoration: none; }
+nav a { margin-left: 18px; color: var(--ink); text-decoration: none; font-size: 14px; }
+nav a.btn {
+  padding: 7px 16px; border-radius: 6px; background: var(--accent); color: #fff;
+}
+main { max-width: 760px; margin: 0 auto; padding: 32px 24px 64px; }
+h1 { font-size: 26px; margin: 0 0 20px; }
+.post-list { list-style: none; padding: 0; }
+.post-list li { padding: 18px 0; border-bottom: 1px solid var(--line); }
+.post-title { font-size: 18px; font-weight: 600; color: var(--ink); text-decoration: none; }
+.post-title:hover { color: var(--accent); }
+.excerpt { color: var(--muted); margin: 6px 0; }
+time { font-size: 13px; color: var(--muted); }
+.empty { color: var(--muted); }
+.post-form label { display: block; margin-bottom: 18px; font-size: 14px; color: var(--muted); }
+.post-form input, .post-form textarea {
+  display: block; width: 100%; margin-top: 6px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 6px; font-size: 15px;
+  font-family: inherit; background: #fff;
+}
+.post-form button {
+  padding: 10px 22px; border: none; border-radius: 6px;
+  background: var(--accent); color: #fff; font-size: 15px; cursor: pointer;
+}
+.errors { background: #fdecea; border-left: 3px solid #c0392b;
+          padding: 10px 14px; margin-bottom: 18px; color: #8b1f18; font-size: 14px; }
+.content { margin-top: 18px; white-space: pre-wrap; }
+.site-footer {
+  text-align: center; padding: 24px; color: var(--muted);
+  font-size: 13px; border-top: 1px solid var(--line);
+}
