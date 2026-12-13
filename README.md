@@ -2,6 +2,10 @@
 
 一个完整的 Flask 博客项目，配备 CI/CD 流水线、容器化部署与监控告警，用于演示 DevOps 全流程。
 
+[![CI/CD Pipeline](https://github.com/Sun-sim/personal-blog/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/Sun-sim/personal-blog/actions/workflows/ci-cd.yml)
+
+> 仓库地址：https://github.com/Sun-sim/personal-blog
+
 ## 功能
 
 - 文章列表、新建、详情查看
